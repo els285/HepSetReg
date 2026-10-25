@@ -42,6 +42,20 @@ everything, and pad jets to a fixed count per batch.
   Particle-Transformer-style pairwise attention bias computed from each
   jet/lepton's 4-momentum (angular separation, relative pT, pairwise
   invariant mass), on top of the same token setup.
+- `backbone_covariant.py` -- `CovariantParticleTransformer`, inspired by the
+  Covariant Particle Transformer (arXiv:2203.05687). Works in boost/rotation
+  *invariant* quantities (pT, mass, and an invariant relative-rapidity/phi
+  descriptor between object pairs) instead of raw (px, py, pz, E), so the
+  pooled event embedding -- and anything regressed from it -- is exactly
+  unaffected by which equivalent lab-frame view of the collision you
+  measured from. Needs the *unscaled* jet/lepton four-vectors
+  (`EventDataset(..., keep_unscaled_data=True)`), since z-scoring would
+  destroy the physical relationships it reconstructs them from.
+- `backbone_pairformer.py` -- `PairformerBackbone`, an AlphaFold3-style
+  Pairformer: a pair representation refined block-by-block via triangle
+  multiplicative updates, used to bias ordinary self-attention over the
+  global/jet/lepton tokens. Optionally takes explicit pairwise physics
+  features (ΔR, k_T, pair mass, ...) the same way `backbone_ParT.py` does.
 - `decoder.py` -- `CrossAttentionDecoder`: N fixed learned queries
   cross-attending over the encoded tokens, for predicting N objects with a
   fixed, known order (e.g. top then antitop).
@@ -86,11 +100,18 @@ for what goes in that file.
 
 | script | backbone | task |
 |---|---|---|
-| `run_regression.py` | `TransformerBackbone` | system-level targets (ttbar mass, spin observables) |
+| `run_regression.py` | `TransformerBackbone` (default), `PairformerBackbone`, or `CovariantParticleTransformer` -- set via `backbone: transformer \| pairformer \| covariant` in the config | system-level targets (ttbar mass, spin observables) |
 | `run_regression_ParT.py` | `TransformerBackboneParT` | same task, with the pairwise attention bias |
 | `run_regression_flow.py` | `TransformerBackbone` + flow matching | same task, sampled rather than predicted directly |
 | `run_slot_model.py` | `TransformerBackbone` + `CrossAttentionDecoder` | per-object (top, antitop) four-momenta |
 | `run_slot_model_aim.py` | same as `run_slot_model.py` | same, logged to Aim instead of TensorBoard |
+
+`run_regression.py`'s `backbone:` choice also decides which other config
+keys `build_model()` reads (see `BACKBONE_HYPERPARAM_KEYS` in the script):
+`pairformer` needs `d_pair`, `nhead_single`, `nhead_pair`, `num_blocks`
+(plus `d_model`, `pooling`); `covariant` needs `num_blocks` (plus `d_model`,
+`nhead`, `pooling`). Whichever one is used is saved alongside the
+checkpoint, so `--predict` always rebuilds the same architecture it trained.
 
 Every script caps `torch` to 4 threads and sets TF32 matmul precision
 regardless of model size -- this machine has many CPU cores, and letting

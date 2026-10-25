@@ -27,6 +27,8 @@ from pytorch_lightning.loggers import TensorBoardLogger
 from torch.utils.data import DataLoader
 
 from hepsetreg.backbones.backbone import TransformerBackbone
+from hepsetreg.backbones.backbone_covariant import CovariantParticleTransformer, four_vector_idx
+from hepsetreg.backbones.backbone_pairformer import PairformerBackbone
 from hepsetreg.backbones.head import EventRegressor, RegressionHead
 from hepsetreg.config import load_config
 from hepsetreg.datasets.EventDatasetBase import EventDataModule, EventDataset, _identity_collate
@@ -34,23 +36,76 @@ from hepsetreg.losses.shape_losses import SHAPE_LOSSES
 from hepsetreg.training.lightning_module import EventRegressionModule
 from hepsetreg.training.shape_module import ShapeRegressionModule
 
-MODEL_KEYS = ["d_model", "nhead", "num_layers"]
+# Which config keys build_model() needs for each `backbone:` choice -- saved
+# alongside the checkpoint so predict() can rebuild the exact same model
+# (see train()'s model_config). "backbone" itself is always saved too.
+BACKBONE_HYPERPARAM_KEYS = {
+    "transformer": ["d_model", "nhead", "num_layers"],
+    "pairformer": ["d_model", "d_pair", "nhead_single", "nhead_pair", "num_blocks", "pooling"],
+    "covariant": ["d_model", "nhead", "num_blocks", "pooling"],
+}
+
+# Extra, already boost/rotation-invariant per-object scalars CovariantParticleTransformer
+# may fold in alongside pT/mass, if the feature is actually present in the config.
+_COVARIANT_JET_EXTRA_CANDIDATES = ["jet_bTag"]
+_COVARIANT_LEPTON_EXTRA_CANDIDATES = ["charge", "is_electron"]
+
+
+def uses_unscaled_data(config):
+    """CovariantParticleTransformer needs raw (unscaled) four-vectors --
+    z-scoring would scramble the physical relationships it computes
+    pT/mass/rapidity/phi from -- so the dataset must be built with
+    `keep_unscaled_data=True` whenever that's the chosen backbone."""
+    return config.get("backbone", "transformer") == "covariant"
 
 
 def build_model(config):
-    """Builds the model architecture from a config dict (see MODEL_KEYS and
-    config["features"]). train() and predict() both call this with the same
-    model settings, so a saved checkpoint's weights always match the model
-    they're loaded into."""
+    """Builds the model architecture from a config dict (see
+    BACKBONE_HYPERPARAM_KEYS and config["features"]). train() and predict()
+    both call this with the same model settings, so a saved checkpoint's
+    weights always match the model they're loaded into."""
     features = config["features"]
-    backbone = TransformerBackbone(
-        n_global_features=len(features["global"]),
-        n_jet_features=len(features["jet"]),
-        n_lepton_features=len(features["lepton"]),
-        d_model=config["d_model"],
-        nhead=config["nhead"],
-        num_layers=config["num_layers"],
-    )
+    backbone_kind = config.get("backbone", "transformer")
+
+    if backbone_kind == "transformer":
+        backbone = TransformerBackbone(
+            n_global_features=len(features["global"]),
+            n_jet_features=len(features["jet"]),
+            n_lepton_features=len(features["lepton"]),
+            d_model=config["d_model"],
+            nhead=config["nhead"],
+            num_layers=config["num_layers"],
+        )
+    elif backbone_kind == "pairformer":
+        backbone = PairformerBackbone(
+            n_global_features=len(features["global"]),
+            n_jet_features=len(features["jet"]),
+            n_lepton_features=len(features["lepton"]),
+            d_model=config["d_model"],
+            d_pair=config["d_pair"],
+            nhead_single=config["nhead_single"],
+            nhead_pair=config["nhead_pair"],
+            num_blocks=config["num_blocks"],
+            pooling=config.get("pooling", "attention"),
+        )
+    elif backbone_kind == "covariant":
+        jet_extra = [n for n in _COVARIANT_JET_EXTRA_CANDIDATES if n in features["jet"]]
+        lepton_extra = [n for n in _COVARIANT_LEPTON_EXTRA_CANDIDATES if n in features["lepton"]]
+        backbone = CovariantParticleTransformer(
+            jet_four_vector_idx=four_vector_idx(features["jet"], "jet_px", "jet_py", "jet_pz", "jet_e"),
+            lepton_four_vector_idx=four_vector_idx(features["lepton"], "px", "py", "pz", "e"),
+            jet_extra_idx=[features["jet"].index(n) for n in jet_extra],
+            lepton_extra_idx=[features["lepton"].index(n) for n in lepton_extra],
+            d_model=config["d_model"],
+            nhead=config["nhead"],
+            num_blocks=config["num_blocks"],
+            pooling=config.get("pooling", "mean"),
+        )
+    else:
+        raise ValueError(
+            f"Unknown backbone '{backbone_kind}'; expected 'transformer', 'pairformer', or 'covariant'."
+        )
+
     head = RegressionHead(d_model=config["d_model"], output_dim=len(features["target"]))
     return EventRegressor(backbone, head)
 
@@ -66,6 +121,7 @@ def train(config):
 
     dm = EventDataModule(
         config["train_path"], config["val_path"], features=config["features"], batch_size=config["batch_size"],
+        keep_unscaled_data=uses_unscaled_data(config),
     )
 
     model = build_model(config)
@@ -101,7 +157,9 @@ def train(config):
     # Save the z-score stats, max_jets, and model architecture alongside the
     # checkpoint: predict() needs all three to scale new data and rebuild
     # the model exactly the way this run did -- it can't guess or refit them.
-    model_config = {key: config[key] for key in MODEL_KEYS}
+    backbone_kind = config.get("backbone", "transformer")
+    model_config = {key: config[key] for key in BACKBONE_HYPERPARAM_KEYS[backbone_kind] if key in config}
+    model_config["backbone"] = backbone_kind
     model_config["features"] = config["features"]
     torch.save(
         {"stats": dm.stats, "max_jets": dm.train_dataset.max_jets, "model_config": model_config},
@@ -126,7 +184,10 @@ def predict(config):
     module.load_state_dict(state_dict)
 
     target_features = model_config["features"]["target"]
-    ds = EventDataset(config["data_path"], features=model_config["features"], stats=stats, max_jets=max_jets)
+    ds = EventDataset(
+        config["data_path"], features=model_config["features"], stats=stats, max_jets=max_jets,
+        keep_unscaled_data=uses_unscaled_data(model_config),
+    )
     loader = DataLoader(ds, batch_size=config["batch_size"], shuffle=False, collate_fn=_identity_collate)
 
     # Trainer.predict() puts the module in eval mode, disables gradients,

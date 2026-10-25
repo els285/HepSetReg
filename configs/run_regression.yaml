@@ -12,7 +12,10 @@ train:
   train_path: ttbar-2L_train_051026.parquet
   val_path: ttbar-2L_val_051026.parquet
   batch_size: 4096
-  # model architecture
+  # model architecture -- backbone: transformer (default) | pairformer | covariant
+  # pairformer also needs d_pair/nhead_single/nhead_pair/num_blocks;
+  # covariant also needs num_blocks (both also accept `pooling: mean|attention`)
+  backbone: transformer
   d_model: 128
   nhead: 8
   num_layers: 6
