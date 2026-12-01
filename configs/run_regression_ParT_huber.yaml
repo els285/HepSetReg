@@ -1,0 +1,43 @@
+# Config for: python -m hepsetreg.runs.run_regression_ParT --train|--predict --config configs/run_regression_ParT_huber.yaml
+#
+# One of four head-to-head architecture comparisons -- see
+# configs/run_regression_huber.yaml's header comment.
+
+features:
+  global: [global_njet, global_nelectron, global_nmuon, global_nbtagged, global_met_met, global_met_phi]
+  jet_vector: [jet_pt, jet_eta, jet_phi, jet_e, jet_m, jet_px, jet_py, jet_pz]
+  jet_scalar: [jet_bTag]
+  lepton_vector: [pt, eta, phi, e, m, px, py, pz]
+  lepton_scalar: [charge, is_electron]
+  target: [ttbar_mass, cos_phi]
+
+train:
+  run_name: ParT_huber
+  train_path: /mnt/iusers01/jw01/c73320es/data/HepSetReg/datasets/ttbar-2L_train_051026.parquet
+  val_path: /mnt/iusers01/jw01/c73320es/data/HepSetReg/datasets/ttbar-2L_val_051026.parquet
+  batch_size: 4096
+  # model architecture
+  d_model: 128
+  nhead: 8
+  num_layers: 6
+  # training
+  max_epochs: 50
+  learning_rate: 1.0e-3
+  lr_patience: 2
+  early_stop_patience: 5
+  loss_kind: huber
+  shape_metric: null
+  shape_weight: 0.1
+  accelerator: gpu
+  compile_model: true
+
+predict:
+  # fill in the actual run's version_N/run_name and checkpoint filename
+  # (Lightning names it epoch=X-step=Y.ckpt by default)
+  checkpoint: tb_logs/event_regression_part/ParT_huber/checkpoints/REPLACE_ME.ckpt
+  stats: tb_logs/event_regression_part/ParT_huber/stats.pt
+  data_path: /mnt/iusers01/jw01/c73320es/data/HepSetReg/datasets/ttbar-2L_test_051026.parquet
+  batch_size: 4096
+  accelerator: gpu
+  output: ttbar-2L-inference-ParT_huber.parquet
+  shape_metric: null

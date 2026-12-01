@@ -89,12 +89,14 @@ def train(config):
     )
     if config["shape_metric"] is None:
         module = EventRegressionModule(
-            model, learning_rate=config["learning_rate"], loss_kind="mse", scheduler_fn=scheduler_fn,
+            model, learning_rate=config["learning_rate"], loss_kind=config.get("loss_kind", "mse"),
+            scheduler_fn=scheduler_fn,
         )
     else:
         module = ShapeRegressionModule(
             model, shape_metric=config["shape_metric"], shape_weight=config["shape_weight"],
-            learning_rate=config["learning_rate"], loss_kind="mse", scheduler_fn=scheduler_fn,
+            learning_rate=config["learning_rate"], loss_kind=config.get("loss_kind", "mse"),
+            scheduler_fn=scheduler_fn,
         )
 
     # stop once val_loss hasn't improved for early_stop_patience epochs, and
@@ -102,7 +104,9 @@ def train(config):
     early_stop = pl.callbacks.EarlyStopping(monitor="val_loss", mode="min", patience=config["early_stop_patience"])
     best_checkpoint = pl.callbacks.ModelCheckpoint(monitor="val_loss", mode="min", save_top_k=1)
 
-    logger = TensorBoardLogger(save_dir="tb_logs", name="event_regression_part")
+    # config["run_name"] names the run's folder (tb_logs/event_regression_part/<run_name>)
+    # instead of the default auto-incrementing version_0, version_1, ...
+    logger = TensorBoardLogger(save_dir="tb_logs", name="event_regression_part", version=config.get("run_name"))
     logging.getLogger("torch.fx.experimental.symbolic_shapes").setLevel(logging.ERROR)
     trainer = pl.Trainer(
         max_epochs=config["max_epochs"], accelerator=config["accelerator"],
