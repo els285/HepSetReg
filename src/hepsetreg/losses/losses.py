@@ -4,6 +4,11 @@ Loss functions for the regressors in head.py.
 - `RegressionLoss`: plain pointwise loss (Huber/MSE/MAE) for
   `EventRegressor`'s single (B, output_dim) prediction against a single
   (B, output_dim) target.
+- `BarronLoss`: Barron's general and adaptive robust loss -- another
+  pointwise loss, same (B, output_dim) vs (B, output_dim) shape as
+  `RegressionLoss`, but with a shape parameter that controls how strongly
+  large residuals are down-weighted (it covers MSE/Cauchy/Welsch-like
+  behaviour as special cases of one formula).
 - `SetRegressionLoss`: permutation-invariant loss for `SetEventRegressor`/
   `SlotEventRegressor`'s (B, N, output_dim) per-query/per-slot predictions,
   matched via the Hungarian algorithm against (B, M, output_dim) per-object
@@ -36,6 +41,46 @@ class RegressionLoss(nn.Module):
         if self.kind == "mse":
             return F.mse_loss(pred, target)
         return F.l1_loss(pred, target)
+
+
+class BarronLoss(nn.Module):
+    """Barron's general and adaptive robust loss (Barron, "A General and
+    Adaptive Robust Loss Function", CVPR 2019): pred (B, output_dim) vs
+    target (B, output_dim), same shape as `RegressionLoss`.
+
+    One formula that smoothly covers several classic robust losses,
+    selected by the shape parameter `alpha`: alpha=2 is (scaled) MSE,
+    alpha=1 is a smooth, Huber-like loss, alpha=0 is the Cauchy/Lorentzian
+    loss, and large negative alpha behaves like Welsch/Geman-McClure --
+    strongly suppressing the pull of outliers rather than just capping it
+    the way Huber does. `c` is a scale: residuals much smaller than `c` are
+    treated as inliers (roughly quadratic there regardless of alpha);
+    residuals much larger are down-weighted according to `alpha`.
+
+    alpha and c are fixed hyperparameters here, not learned. The paper's
+    fully "adaptive" version treats alpha as a learned parameter, which
+    needs an extra log-partition normalization term to stay a proper
+    (negative-log-likelihood-shaped) loss -- not needed for a fixed alpha.
+    """
+
+    def __init__(self, alpha=1.0, c=1.0):
+        super().__init__()
+        self.alpha = alpha
+        self.c = c
+
+    def forward(self, pred, target):
+        squared_scaled_residual = ((pred - target) / self.c) ** 2
+        # alpha=2 and alpha=0 are removable singularities of the general
+        # formula below (a 0/0 at alpha=2, a division by zero at alpha=0),
+        # so they need their own closed forms rather than being left to it.
+        if self.alpha == 2:
+            loss = 0.5 * squared_scaled_residual
+        elif self.alpha == 0:
+            loss = torch.log1p(0.5 * squared_scaled_residual)
+        else:
+            beta = abs(self.alpha - 2)
+            loss = (beta / self.alpha) * ((squared_scaled_residual / beta + 1) ** (self.alpha / 2) - 1)
+        return loss.mean()
 
 
 class SetRegressionLoss(nn.Module):
