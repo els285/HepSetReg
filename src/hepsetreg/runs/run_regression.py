@@ -71,6 +71,11 @@ def train(config):
 
     dm = EventDataModule(
         config["train_path"], config["val_path"], features=config["features"], batch_size=config["batch_size"],
+        # null = pad to the largest jet count in the train file
+        max_jets=config.get("max_jets"),
+        # "cuda" keeps the whole dataset in VRAM: batches are sliced on the GPU,
+        # with no per-step CPU gather + host-to-device copy. null keeps it on CPU.
+        device=config.get("data_device"),
     )
 
     model = build_model(config)

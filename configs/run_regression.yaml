@@ -12,6 +12,12 @@ train:
   train_path: ttbar-2L_train_051026.parquet
   val_path: ttbar-2L_val_051026.parquet
   batch_size: 4096
+  # pad/truncate every event to this many jet slots (null = largest count in
+  # the train file, 14 for ttbar-2L_train_051026). 10 drops jets from only
+  # ~0.008% of events but cuts the token sequence from 17 to 13.
+  max_jets: 10
+  # cuda = hold the whole dataset in GPU memory (~3 GB); null = keep it on CPU
+  data_device: cuda
   # model architecture -- backbone: transformer (default) | pairformer | covariant
   # pairformer also needs d_pair/nhead_single/nhead_pair/num_blocks;
   # covariant also needs num_blocks (both also accept `pooling: mean|attention`)
