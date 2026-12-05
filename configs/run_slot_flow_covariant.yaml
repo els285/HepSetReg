@@ -1,0 +1,46 @@
+# Config for: python -m hepsetreg.runs.run_slot_flow_covariant --train|--predict --config configs/run_slot_flow_covariant.yaml
+#
+# Per-slot (top, antitop) covariant flow: CovariantParticleTransformer
+# encoder + CovariantFlowDecoder, flow matching in beam coordinates
+# (log pT, y, phi, log m). Same slot-labelled datasets as
+# configs/run_slot_model.yaml. MET (global_met_met, global_met_phi) must be in
+# features.global: the decoder uses it as its own token.
+
+features:
+  global: [global_njet, global_nelectron, global_nmuon, global_nbtagged, global_met_met, global_met_phi]
+  jet: [jet_pt, jet_eta, jet_phi, jet_e, jet_m, jet_px, jet_py, jet_pz, jet_bTag]
+  lepton: [pt, eta, phi, e, m, px, py, pz, charge, is_electron]
+# must be exactly these four, in this order: the flow converts them to beam coordinates
+slot_target_features: [px, py, pz, E]
+
+train:
+  run_name: covariant_flow
+  train_path: ttbar-2L_train_220926_slot.parquet
+  val_path: ttbar-2L_val_220926_slot.parquet
+  batch_size: 4096
+  # model architecture -- encoder sized as in run_regression_covariant_huber.yaml
+  d_model: 64
+  nhead: 4
+  num_blocks: 4          # encoder blocks (run once per event)
+  num_decoder_blocks: 3  # decoder blocks (run at every ODE step, so keep it small)
+  base_y_width: 1.0      # width of the starting noise in rapidity, around the dilepton rapidity
+  # training
+  max_epochs: 50
+  learning_rate: 1.0e-3
+  lr_patience: 2
+  early_stop_patience: 5
+  # validation also samples, to report val_mtt_mae in GeV
+  val_n_steps: 10
+  val_n_samples: 4
+  accelerator: gpu
+  precision: bf16-mixed
+
+predict:
+  checkpoint: tb_logs/slot_flow_covariant/covariant_flow/checkpoints/REPLACE_ME.ckpt
+  stats: tb_logs/slot_flow_covariant/covariant_flow/stats.pt
+  data_path: ttbar-2L_test_220926_slot.parquet
+  batch_size: 4096
+  accelerator: gpu
+  n_steps: 50     # ODE steps per sample
+  n_samples: 16   # samples per event
+  output: ttbar-2L-inference-slot-flow-covariant.parquet

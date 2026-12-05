@@ -81,6 +81,11 @@ output logic) the same.
     pair-representation attention bias.
   - `run_regression_flow.py` -- conditional flow matching instead of a
     direct regression head (`FlowMatchingModule`).
+  - `run_slot_flow_covariant.py` -- per-slot (top, antitop) samples from a
+    covariant flow: `CovariantParticleTransformer` encoder +
+    `CovariantFlowDecoder` (`backbones/covariant_flow.py`), flow matching in
+    beam coordinates (log pT, y, phi, log m). Exact boost/rotation
+    covariance is tested in `tests/test_covariant_flow.py`.
   - `run_slot_model.py` / `run_slot_model_aim.py` -- slot-attention,
     per-object (not system-level) prediction.
   - `export_onnx.py` -- exports a trained `run_regression.py` checkpoint to
@@ -133,9 +138,10 @@ leftover from the same abandoned refactor. Most of `tests/` fails to even
 collect, for the same reason (`test_backbone.py`, `test_datamodule.py`,
 `test_end_to_end.py`, `test_flow_matching.py`, `test_losses.py` all import
 names -- e.g. `CompositeLoss` -- that don't exist in the current `losses/`
-package). `test_backbone_covariant.py` and `test_backbone_pairformer.py`
-are the exception and do pass (`uv run pytest tests/test_backbone_covariant.py
-tests/test_backbone_pairformer.py`, verified: 22 passed) -- run those two
+package). `test_backbone_covariant.py`, `test_backbone_pairformer.py` and
+`test_covariant_flow.py` are the exception and do pass (`uv run pytest
+tests/test_backbone_covariant.py tests/test_backbone_pairformer.py
+tests/test_covariant_flow.py`, verified: 28 passed) -- run those three
 by name, not `uv run pytest tests/`, until someone deliberately fixes or
 removes the other five. None of the stale modules (`cli.py`, `factory.py`,
 `lightning_modules/`) are used by any `run_*.py` script -- don't build on
